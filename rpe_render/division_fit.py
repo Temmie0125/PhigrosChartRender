@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from functools import lru_cache
 from math import isclose
+from typing import NamedTuple
 
 from .models import ChartData
 from .timeline import map_line_beat
@@ -20,6 +21,33 @@ MAX_GRID_STEP = 2
 # 精确整数分音判定容差（按分音数值计）。官谱判定线的 bpm/bpm_factor 为精确
 # 书写值，精确写出的分音区间在 display 拍空间与 4/d 的偏差仅来自浮点舍入。
 EXACT_DIVISION_TOLERANCE = 1e-6
+
+# 官谱 1/32 交错近似规则表（官谱库 1093 谱普查实证，仅三连音/五连音家族）：
+# 非 2 幂分音按理想间隔 128/d（书写 T 单位）累积舍入到整数 T 网格，例如
+#   12 分 → 每拍 (11, 10, 11)      （595 处纯匹配）
+#   24 分 → 每拍 (5, 6, 5, 5, 6, 5)（793 处纯匹配）
+#   10 分 → 每 2 拍 (13, 13, 12, 13, 13)（opia 365-367 拍等）
+#    6 分 → 每 2 拍 (21, 22, 21)
+# 匹配与相位无关（累积位置逐点比对），并覆盖 ±2T 内的手写粗糙变体
+# （如 (12, 9, 11) / (11, 9, 12)）。五连音以上家族与 48+ 分在库内无交错
+# 证据（此类时值官谱改用多 BPM 判定线精确书写，见 _is_exact_division_interval）。
+OFFICIAL_RULE_DIVISIONS = (6, 10, 12, 20, 24)
+# 规则匹配容差（书写 T 单位）：绝对上限 2T（= 1/16 拍，与 FIT_TOLERANCE 一致），
+# 并按理想步长的 25% 封顶，防止小步长分音被过宽的绝对容差误匹配。
+RULE_SLOP_T = 2.0
+RULE_SLOP_STEP_RATIO = 0.25
+# 书写 2 幂 T 间隔是精确节奏切分（如附点节奏 12T+8T+12T 中的 8T），
+# 不是近似写法的成员，含此类成员的窗口不参与规则匹配。
+NATIVE_WRITTEN_T = frozenset((1, 2, 4, 8, 16, 32, 64, 128, 256))
+
+
+class _RhythmPoint(NamedTuple):
+    """合并时间轴上的一个节奏点（按 display 去重后的 Note 开始时刻）。"""
+
+    beat: float  # 主谱面 display 拍
+    line_index: int  # 归属判定线（跨线同刻时取首条，见 fit_official_divisions）
+    bpm_factor: float  # 该线 display = 本地拍 × factor
+    written_t: float  # 本地书写 T（= 本地拍 × 32，官谱为精确整数）
 
 
 def _is_power_of_two(value: int) -> bool:
@@ -50,15 +78,57 @@ def _is_exact_division_interval(interval: float) -> bool:
     )
 
 
-def _candidate_division(times: list[float], start: int, end: int) -> float | None:
+def _official_rule_division(written: list[float]) -> int | None:
+    """官谱交错规则匹配：返回近似写的分音 d，未命中返回 None。
+
+    匹配条件（相位无关）：窗口内全部书写间隔均非 2 幂（2 幂成员是精确
+    切分而非近似成员），且逐点累积位置与理想网格 m×(128/d)T 的偏差都在
+    容差内（容差 = min(RULE_SLOP_T, RULE_SLOP_STEP_RATIO × 理想步长)）。
+    """
+    count = len(written)
+    if count < MIN_INTERVALS:
+        return None
+    if any(value in NATIVE_WRITTEN_T for value in written):
+        return None
+    total = sum(written)
+    for division in OFFICIAL_RULE_DIVISIONS:
+        span = 128.0 * count / division
+        if abs(total - span) > RULE_SLOP_T:
+            continue
+        slop = min(RULE_SLOP_T, RULE_SLOP_STEP_RATIO * span / count)
+        cumulative = 0.0
+        for step in range(count + 1):
+            if abs(cumulative - step * span / count) > slop:
+                break
+            if step < count:
+                cumulative += written[step]
+        else:
+            return division
+    return None
+
+
+def _candidate_division(points: list[_RhythmPoint], start: int, end: int) -> float | None:
     """Return the coarsest non-power-of-two grid fitting a time window."""
     interval_count = end - start
-    span = times[end] - times[start]
+    span = points[end].beat - points[start].beat
     if interval_count < MIN_INTERVALS or span < MIN_SPAN_BEATS:
         return None
     raw_intervals = [
-        times[index + 1] - times[index] for index in range(start, end)
+        points[index + 1].beat - points[index].beat for index in range(start, end)
     ]
+    # 官谱交错规则预检：整段窗口同线且书写模式命中规则表时，直接按规则
+    # 分音吸附，不再走通用容差搜索。手写粗糙变体（(12,9,11) 等）偏离理想
+    # 网格最多 1.33T，超出通用逻辑的锚点容差（1/64 拍 = 0.5T），只有规则
+    # 路径能识别；同时规则路径不会破坏其它精确/近似段落的现有行为。
+    line_indices = {points[index].line_index for index in range(start, end + 1)}
+    if len(line_indices) == 1:
+        written = [
+            points[index + 1].written_t - points[index].written_t
+            for index in range(start, end)
+        ]
+        division = _official_rule_division(written)
+        if division is not None:
+            return 4.0 / division * points[start].bpm_factor
     # An exact supported interval is a hard rhythm boundary.  Without this
     # guard, a neighbouring 24th-note run can absorb 16th/32nd notes because
     # their numeric difference still falls inside the intentionally generous
@@ -88,7 +158,7 @@ def _candidate_division(times: list[float], start: int, end: int) -> float | Non
         ) or any(index == 0 or index == len(fit_intervals) - 1 for index in native_indices):
             return None
     fit_end = start + len(fit_intervals)
-    fit_span = times[fit_end] - times[start]
+    fit_span = points[fit_end].beat - points[start].beat
     if fit_span < MIN_SPAN_BEATS:
         return None
 
@@ -112,7 +182,7 @@ def _candidate_division(times: list[float], start: int, end: int) -> float | Non
     # Preserve the sequence's actual boundary.  Special divisions such as
     # 10ths may start on an integer beat that is not itself a global multiple
     # of 4/10, so snapping the anchor to the fitted interval would be wrong.
-    anchor = times[start]
+    anchor = points[start].beat
     for division in range(division_low, division_high + 1):
         if _is_power_of_two(division):
             continue
@@ -132,8 +202,8 @@ def _candidate_division(times: list[float], start: int, end: int) -> float | Non
             if any(
                 abs(
                     anchor
-                    + round((times[index] - anchor) / interval) * interval
-                    - times[index]
+                    + round((points[index].beat - anchor) / interval) * interval
+                    - points[index].beat
                 )
                 > GRID_ALIGNMENT_TOLERANCE_BEATS
                 for index in range(start, end + 1)
@@ -143,28 +213,28 @@ def _candidate_division(times: list[float], start: int, end: int) -> float | Non
     return None
 
 
-def _fit_time_sequence(times: list[float]) -> dict[float, float]:
+def _fit_time_sequence(points: list[_RhythmPoint]) -> dict[float, float]:
     """Find maximal contiguous fitted runs among sorted unique beat times."""
-    if len(times) < MIN_INTERVALS + 1:
+    if len(points) < MIN_INTERVALS + 1:
         return {}
 
     mapping: dict[float, float] = {}
     start = 0
-    while start + MIN_INTERVALS < len(times):
+    while start + MIN_INTERVALS < len(points):
         best_end: int | None = None
         best_interval: float | None = None
-        end_limit = min(len(times), start + MAX_SEQUENCE_INTERVALS + 1)
+        end_limit = min(len(points), start + MAX_SEQUENCE_INTERVALS + 1)
         for end in range(start + MIN_INTERVALS, end_limit):
-            candidate = _candidate_division(times, start, end)
+            candidate = _candidate_division(points, start, end)
             if candidate is not None:
                 best_end, best_interval = end, candidate
         if best_end is None or best_interval is None:
             start += 1
             continue
-        anchor = times[start]
+        anchor = points[start].beat
         for index in range(start, best_end + 1):
-            grid_index = round((times[index] - anchor) / best_interval)
-            mapping[times[index]] = anchor + grid_index * best_interval
+            grid_index = round((points[index].beat - anchor) / best_interval)
+            mapping[points[index].beat] = anchor + grid_index * best_interval
         # Reuse the last note as the next run's anchor. Adjacent rhythm runs
         # commonly share a boundary beat, and skipping it can leave the first
         # few approximated notes of the following run unfitted.
@@ -179,18 +249,34 @@ def fit_official_divisions(chart: ChartData) -> int:
     sharing one original mapped beat are fitted together, preserving
     simultaneous groups. The chart is mutated only when the caller explicitly
     enables this feature.
+
+    节奏点按 display 拍去重（跨线同刻保留首条线的书写归属），携带判定线
+    的 bpm_factor 与本地书写 T，供窗口判定区分"精确书写"（多 BPM 线整数
+    分音、2 幂书写值）与"1/32 交错近似"（官谱规则表）两类节奏段。
     """
     events: dict[float, list[tuple[object, object]]] = defaultdict(list)
-    rhythm_times: set[float] = set()
-    for line in chart.judge_line_list:
+    seen_beats: set[float] = set()
+    points: list[_RhythmPoint] = []
+    for line_index, line in enumerate(chart.judge_line_list):
+        bpm_factor = float(line.bpm_factor)
         for note in line.notes:
             display_beat = map_line_beat(line, note.start_time_beat)
-            rhythm_times.add(display_beat)
-            if note.type not in (1, 2):
+            if note.type in (1, 2):
+                events[display_beat].append((line, note))
+            if display_beat in seen_beats:
                 continue
-            events[display_beat].append((line, note))
+            seen_beats.add(display_beat)
+            points.append(
+                _RhythmPoint(
+                    beat=display_beat,
+                    line_index=line_index,
+                    bpm_factor=bpm_factor,
+                    written_t=note.start_time_beat * 32.0,
+                )
+            )
+    points.sort(key=lambda point: point.beat)
 
-    mapping = _fit_time_sequence(sorted(rhythm_times))
+    mapping = _fit_time_sequence(points)
     changed = 0
     for original_beat, fitted_beat in mapping.items():
         if isclose(original_beat, fitted_beat, rel_tol=0.0, abs_tol=1e-12):

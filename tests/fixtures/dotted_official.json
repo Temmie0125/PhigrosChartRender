@@ -1,0 +1,24 @@
+{
+  "formatVersion": 3,
+  "offset": 0,
+  "judgeLineList": [
+    {
+      "bpm": 150.0,
+      "notesBelow": [
+        {"type": 1, "time": 0, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 12, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 24, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 32, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 44, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 56, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 64, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 76, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 88, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 96, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 108, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 120, "holdTime": 0, "positionX": 0.0, "speed": 1.0},
+        {"type": 1, "time": 128, "holdTime": 0, "positionX": 0.0, "speed": 1.0}
+      ]
+    }
+  ]
+}

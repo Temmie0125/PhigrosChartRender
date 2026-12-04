@@ -215,3 +215,127 @@ def test_doll_twenty_fourth_before_integer_after_correct_twelfth():
         }
     )
     assert values == pytest.approx([82.0, 82 + 1 / 3, 82 + 5 / 6, 83.0])
+
+
+# ==================== 官谱 1/32 交错规则预检 ====================
+
+
+def test_rule_sloppy_twelfth_variant_fitted():
+    """(12,9,11)/(11,9,12)T 手写粗糙 12 分吸附到均匀 1/3 拍（ハテ line19 等）。"""
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[
+            note(1, value)
+            for value in (0.0, 12 / 32, 21 / 32, 1.0, 44 / 32, 53 / 32, 2.0)
+        ],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 4
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [0.0, 1 / 3, 2 / 3, 1.0, 4 / 3, 5 / 3, 2.0]
+    )
+
+
+def test_rule_quintuplet_tenth_fitted():
+    """(13,13,12,13,13)T 每 2 拍 = 10 分六连音，吸附到 0.4 拍步长（opia）。"""
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[
+            note(1, value)
+            for value in (0.0, 13 / 32, 26 / 32, 38 / 32, 51 / 32, 2.0)
+        ],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 4
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [0.0, 0.4, 0.8, 1.2, 1.6, 2.0]
+    )
+
+
+def test_rule_twentyfourth_fitted():
+    """(5,6,5)T = 24 分交错，吸附到 1/6 拍步长。"""
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, value) for value in (0.0, 5 / 32, 11 / 32, 0.5)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 2
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [0.0, 1 / 6, 1 / 3, 0.5]
+    )
+
+
+def test_rule_sixth_fitted():
+    """(21,22,21)T = 6 分交错，吸附到 2/3 拍步长。"""
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, value) for value in (0.0, 21 / 32, 43 / 32, 2.0)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 2
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [0.0, 2 / 3, 4 / 3, 2.0]
+    )
+
+
+def test_rule_fitted_on_scaled_line_uses_display_grid():
+    """非 1 系数线上的规则命中按 display 拍吸附，写回本地拍。"""
+    line = SimpleNamespace(
+        bpm_factor=0.8,
+        notes=[note(1, value) for value in (0.0, 11 / 32, 21 / 32, 1.0)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 2
+    # display 网格 m/3×0.8 写回本地拍 = m/3（除以 0.8）
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [0.0, 1 / 3, 2 / 3, 1.0]
+    )
+
+
+def test_rule_rejects_native_member_syncopation():
+    """(12,8,12)T 附点+16分+附点切分含原生 8T，不是近似写法，不得吸附。"""
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, value) for value in (0.0, 12 / 32, 20 / 32, 1.0)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 0
+
+
+def test_dotted_chain_not_fitted():
+    """每拍 (12,12,8)T 附点循环（STARGAZERS 374-378 型）保持原位。"""
+    times = []
+    for bar in range(4):
+        base = bar * 32
+        times += [base, base + 12, base + 24, base + 32]
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, value) for value in (t / 32 for t in times)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 0
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [t / 32 for t in times]
+    )
+
+
+def test_rule_table_positive_and_negative_matches():
+    """规则表正/负例（含原生成员拒绝与混合节奏拒绝）。"""
+    from rpe_render.division_fit import _official_rule_division
+
+    # 正例：官谱普查实证的纯交错模式（相位无关）
+    assert _official_rule_division([11.0, 10.0, 11.0]) == 12
+    assert _official_rule_division([11.0, 9.0, 12.0]) == 12
+    assert _official_rule_division([12.0, 9.0, 11.0]) == 12
+    assert _official_rule_division([5.0, 6.0, 5.0]) == 24
+    assert _official_rule_division([21.0, 22.0, 21.0]) == 6
+    assert _official_rule_division([13.0, 13.0, 12.0, 13.0, 13.0]) == 10
+    assert _official_rule_division([13.0, 13.0, 13.0, 13.0, 13.0]) == 10
+    assert _official_rule_division([6.0, 7.0, 6.0, 7.0, 6.0]) == 20
+    # 负例：含原生 2 幂成员（附点切分）不参与匹配
+    assert _official_rule_division([12.0, 8.0, 12.0]) is None
+    assert _official_rule_division([12.0, 12.0, 8.0]) is None
+    assert _official_rule_division([12.0, 12.0, 12.0, 12.0]) is None
+    # 负例：混合节奏（隐含 2 幂或非表内分音）不命中
+    assert _official_rule_division([11.0, 5.0, 11.0, 5.0]) is None
+    assert _official_rule_division([11.0, 10.0, 11.0, 8.0]) is None
