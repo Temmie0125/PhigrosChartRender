@@ -38,6 +38,56 @@ def test_native_power_of_two_division_is_unchanged():
     assert fit_official_divisions(chart) == 0
 
 
+def test_multibpm_exact_divisions_not_fitted():
+    """多 BPM 线精确写出的整数分音不被近似窗口吸附。
+
+    STARGAZERS 386-388 拍的结构：基准线（factor=1）写精确 16 分（0.25 拍），
+    0.8 系数线（bpm=base×1.25）写精确 20 分（display 0.2 拍）；合并后的
+    "16 16 20 20 40" 序列全部是精确分音边界，拟合必须保持原位
+    （旧实现只认 2 幂边界，会把整段吸附到 division-39 伪网格，标签
+    退化为 19/39/17）。
+    """
+    base = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, value) for value in (0.0, 0.25)],
+    )
+    scaled = SimpleNamespace(
+        bpm_factor=0.8,
+        # 本地拍 = display / 0.8；书写 T 间隔为 8T（精确书写 16 分）
+        notes=[note(1, value) for value in (0.625, 0.875, 1.125, 1.25)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [base, scaled])
+    assert fit_official_divisions(chart) == 0
+    assert [n.start_time_beat for n in scaled.notes] == pytest.approx(
+        [0.625, 0.875, 1.125, 1.25]
+    )
+    assert [n.start_time_beat for n in base.notes] == pytest.approx([0.0, 0.25])
+
+
+def test_single_line_pow2_intervals_still_exact_boundaries():
+    """f=1 时精确判定与旧 2 幂判定等价：16 分+20 分交错近似混合段仍正常。
+
+    16 分（精确边界）后接 (11,10,11)T 的 12 分交错近似：近似段独立成窗，
+    吸附到均匀 1/3 拍；精确段保持原位。
+    """
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[
+            note(1, 0.0),
+            note(1, 0.25),
+            note(1, 0.5),
+            note(1, 0.5 + 11 / 32),
+            note(1, 0.5 + 21 / 32),
+            note(1, 1.5),
+        ],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 2
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [0.0, 0.25, 0.5, 0.5 + 1 / 3, 0.5 + 2 / 3, 1.5]
+    )
+
+
 def test_drag_and_flick_are_not_fitted():
     line = SimpleNamespace(
         bpm_factor=1.0,

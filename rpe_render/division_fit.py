@@ -17,21 +17,36 @@ MAX_DIVISION_DENOMINATOR = 128
 MAX_SEQUENCE_INTERVALS = 128
 MAX_GRID_STEP = 2
 
+# 精确整数分音判定容差（按分音数值计）。官谱判定线的 bpm/bpm_factor 为精确
+# 书写值，精确写出的分音区间在 display 拍空间与 4/d 的偏差仅来自浮点舍入。
+EXACT_DIVISION_TOLERANCE = 1e-6
+
 
 def _is_power_of_two(value: int) -> bool:
     return value > 0 and value & (value - 1) == 0
 
 
-# 相邻窗口的区间值高度重复（同一节奏型反复出现），缓存原生分音判定；
+# 相邻窗口的区间值高度重复（同一节奏型反复出现），缓存精确分音判定；
 # 常驻进程（API 服务）中使用有界缓存防止长期增长。
 @lru_cache(maxsize=65_536)
-def _is_exact_native_interval(interval: float) -> bool:
-    """Whether an interval is already an exact power-of-two note value."""
+def _is_exact_division_interval(interval: float) -> bool:
+    """间隔是否已精确落在某个整数分音网格上（display 拍空间）。
+
+    官谱允许每条判定线独立 BPM：谱面常在 f = base/bpm ≠ 1 的线上精确写出
+    2 幂书写时值，使其 sounding 时值为任意整数分音（如 0.8 系数线上的书写
+    16 分精确 sounding 为 20 分，间隔恰为 0.2 拍）。这类区间是真实节奏
+    边界，不能被近似窗口吸附或移动。
+
+    f = 1 时 4/interval 为整数当且仅当 interval 为 2 幂（128/s 为整数 ⇔
+    s 整除 128），因此单线谱面与本函数的行为和旧的 2 幂判定完全一致。
+    """
     if interval <= 0.0:
         return False
-    division = round(4.0 / interval)
-    return _is_power_of_two(division) and isclose(
-        interval, 4.0 / division, rel_tol=0.0, abs_tol=1e-12
+    division = 4.0 / interval
+    nearest = round(division)
+    return (
+        3 <= nearest <= MAX_DIVISION_DENOMINATOR
+        and isclose(division, nearest, rel_tol=0.0, abs_tol=EXACT_DIVISION_TOLERANCE)
     )
 
 
@@ -56,13 +71,13 @@ def _candidate_division(times: list[float], start: int, end: int) -> float | Non
     # half-beat bridge between non-native intervals (e.g. Doll at beat 82:
     # 12th, 8th, 24th).  That bridge is three fitted 24th grid steps and is
     # still an exact native boundary, so allowing it does not move the anchor.
-    trailing_native = _is_exact_native_interval(raw_intervals[-1])
+    trailing_native = _is_exact_division_interval(raw_intervals[-1])
     fit_intervals = raw_intervals[:-1] if trailing_native else raw_intervals
     if len(fit_intervals) < (MIN_INTERVALS - 1 if trailing_native else MIN_INTERVALS):
         return None
     native_indices = [
         index for index, value in enumerate(fit_intervals)
-        if _is_exact_native_interval(value)
+        if _is_exact_division_interval(value)
     ]
     if native_indices:
         # Only an internal half-beat may bridge two approximated intervals;
@@ -107,7 +122,7 @@ def _candidate_division(times: list[float], start: int, end: int) -> float | Non
         for value in fit_intervals:
             step = round(value / interval)
             if step < 1 or step > MAX_GRID_STEP and not (
-                _is_exact_native_interval(value)
+                _is_exact_division_interval(value)
                 and step == MAX_GRID_STEP + 1
             ):
                 break
