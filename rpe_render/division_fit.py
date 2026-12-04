@@ -48,6 +48,9 @@ class _RhythmPoint(NamedTuple):
     line_index: int  # 归属判定线（跨线同刻时取首条，见 fit_official_divisions）
     bpm_factor: float  # 该线 display = 本地拍 × factor
     written_t: float  # 本地书写 T（= 本地拍 × 32，官谱为精确整数）
+    # 该拍存在 Tap/Hold（可被拟合移动）。Drag/Flick 只锚定不移动，若规则
+    # 窗口包含此类纯非移动拍，移动后的 Tap 会与原位 Drag 交错错位。
+    movable: bool = True
 
 
 def _is_power_of_two(value: int) -> bool:
@@ -116,12 +119,15 @@ def _candidate_division(points: list[_RhythmPoint], start: int, end: int) -> flo
     raw_intervals = [
         points[index + 1].beat - points[index].beat for index in range(start, end)
     ]
-    # 官谱交错规则预检：整段窗口同线且书写模式命中规则表时，直接按规则
-    # 分音吸附，不再走通用容差搜索。手写粗糙变体（(12,9,11) 等）偏离理想
-    # 网格最多 1.33T，超出通用逻辑的锚点容差（1/64 拍 = 0.5T），只有规则
-    # 路径能识别；同时规则路径不会破坏其它精确/近似段落的现有行为。
+    # 官谱交错规则预检：整段窗口同线、全部节拍可移动（存在 Tap/Hold）且
+    # 书写模式命中规则表时，直接按规则分音吸附，不再走通用容差搜索。
+    # 手写粗糙变体（(12,9,11) 等）偏离理想网格最多 1.33T，超出通用逻辑的
+    # 锚点容差（1/64 拍 = 0.5T），只有规则路径能识别；同时规则路径不会
+    # 破坏其它精确/近似段落的现有行为。
     line_indices = {points[index].line_index for index in range(start, end + 1)}
-    if len(line_indices) == 1:
+    if len(line_indices) == 1 and all(
+        points[index].movable for index in range(start, end + 1)
+    ):
         written = [
             points[index + 1].written_t - points[index].written_t
             for index in range(start, end)
@@ -261,7 +267,8 @@ def fit_official_divisions(chart: ChartData) -> int:
         bpm_factor = float(line.bpm_factor)
         for note in line.notes:
             display_beat = map_line_beat(line, note.start_time_beat)
-            if note.type in (1, 2):
+            movable = note.type in (1, 2)
+            if movable:
                 events[display_beat].append((line, note))
             if display_beat in seen_beats:
                 continue
@@ -272,6 +279,7 @@ def fit_official_divisions(chart: ChartData) -> int:
                     line_index=line_index,
                     bpm_factor=bpm_factor,
                     written_t=note.start_time_beat * 32.0,
+                    movable=movable,
                 )
             )
     points.sort(key=lambda point: point.beat)
