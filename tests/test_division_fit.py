@@ -339,3 +339,40 @@ def test_rule_table_positive_and_negative_matches():
     # 负例：混合节奏（隐含 2 幂或非表内分音）不命中
     assert _official_rule_division([11.0, 5.0, 11.0, 5.0]) is None
     assert _official_rule_division([11.0, 10.0, 11.0, 8.0]) is None
+
+
+def test_rule_skips_window_with_drag_only_beats():
+    """窗口含仅 Drag 占据的节拍时不参与规则匹配（Tap 移动会与原位 Drag 错位）。"""
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[
+            note(1, 0.0),
+            note(4, 12 / 32),  # Drag：只锚定不移动
+            note(1, 21 / 32),
+            note(1, 1.0),
+        ],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    before = [n.start_time_beat for n in line.notes]
+    assert fit_official_divisions(chart) == 0
+    assert [n.start_time_beat for n in line.notes] == before
+
+
+def test_rule_fires_when_drag_shares_beat_with_tap():
+    """Drag 与 Tap 同刻时该拍可移动：仅 Tap 被吸附，Drag 保持原位。"""
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[
+            note(1, 0.0),
+            note(4, 12 / 32),
+            note(1, 12 / 32),
+            note(1, 21 / 32),
+            note(1, 1.0),
+        ],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 2
+    taps = [n for n in line.notes if n.type == 1]
+    assert [n.start_time_beat for n in taps] == pytest.approx([0.0, 1 / 3, 2 / 3, 1.0])
+    drag = line.notes[1]
+    assert drag.start_time_beat == 12 / 32

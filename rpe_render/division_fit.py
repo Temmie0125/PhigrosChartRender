@@ -261,28 +261,24 @@ def fit_official_divisions(chart: ChartData) -> int:
     分音、2 幂书写值）与"1/32 交错近似"（官谱规则表）两类节奏段。
     """
     events: dict[float, list[tuple[object, object]]] = defaultdict(list)
-    seen_beats: set[float] = set()
-    points: list[_RhythmPoint] = []
+    provenance: dict[float, tuple[int, float, float]] = {}
     for line_index, line in enumerate(chart.judge_line_list):
         bpm_factor = float(line.bpm_factor)
         for note in line.notes:
             display_beat = map_line_beat(line, note.start_time_beat)
-            movable = note.type in (1, 2)
-            if movable:
+            if note.type in (1, 2):
                 events[display_beat].append((line, note))
-            if display_beat in seen_beats:
-                continue
-            seen_beats.add(display_beat)
-            points.append(
-                _RhythmPoint(
-                    beat=display_beat,
-                    line_index=line_index,
-                    bpm_factor=bpm_factor,
-                    written_t=note.start_time_beat * 32.0,
-                    movable=movable,
+            if display_beat not in provenance:
+                provenance[display_beat] = (
+                    line_index,
+                    bpm_factor,
+                    note.start_time_beat * 32.0,
                 )
-            )
-    points.sort(key=lambda point: point.beat)
+    # movable 按拍判定（该拍存在任一 Tap/Hold 即可移动），与 Note 遍历顺序无关
+    points = [
+        _RhythmPoint(beat, *provenance[beat], movable=beat in events)
+        for beat in sorted(provenance)
+    ]
 
     mapping = _fit_time_sequence(points)
     changed = 0
