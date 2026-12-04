@@ -119,6 +119,42 @@ class TestIntervalMarkers:
         # 1/12 拍间隔 → 4/(1/12) = 48 → "48"
         assert markers[0][2] == "48"
 
+    def test_dotted_sixteenth_interval(self):
+        # 0.375 拍 = 附点 16 分 → "16."（如 STARGAZERS 374-378 拍的 12T/12T/8T 循环）
+        notes = [make_info(1, 0.0), make_info(1, 0.375)]
+        markers = compute_interval_markers(notes)
+        assert markers == [(pytest.approx(0.1875), 0.0, "16.")]
+
+    def test_dotted_thirtysecond_interval(self):
+        # 0.1875 拍 = 附点 32 分 → "32."
+        notes = [make_info(1, 0.0), make_info(1, 0.1875)]
+        assert compute_interval_markers(notes)[0][2] == "32."
+
+    def test_dotted_sixtyfourth_interval(self):
+        # 0.09375 拍 = 附点 64 分 → "64."
+        notes = [make_info(1, 0.0), make_info(1, 0.09375)]
+        assert compute_interval_markers(notes)[0][2] == "64."
+
+    def test_dotted_pattern_sequence(self):
+        # 每拍 "附点16 + 附点16 + 16分"（T 网格 12/12/8）→ "16." "16." "16"
+        beats = []
+        for bar in range(2):
+            base = bar * 1.0
+            beats += [base, base + 12 / 32, base + 24 / 32, base + 1.0]
+        notes = [make_info(1, b) for b in beats]
+        labels = [m[2] for m in compute_interval_markers(notes)]
+        assert labels == ["16.", "16.", "16"] * 2
+
+    def test_near_dotted_interval_falls_back_to_round(self):
+        # 超出 1e-6 容差的近似附点间隔不判为附点，按就近整数分音兜底
+        notes = [make_info(1, 0.0), make_info(1, 0.375 + 0.001)]
+        assert compute_interval_markers(notes)[0][2] == str(round(4.0 / 0.376))
+
+    def test_exact_integer_division_preferred_over_dotted(self):
+        # 精确整数分音（多 BPM 线写出的 20 分等）不受附点判定影响
+        notes = [make_info(1, 0.0), make_info(1, 0.2)]
+        assert compute_interval_markers(notes)[0][2] == "20"
+
 
 class TestOverlapGroups:
     def test_same_start_same_x_grouped(self):

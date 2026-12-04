@@ -33,6 +33,26 @@ COUNT_TEXT_COLOR = MARKER_TEXT_COLOR
 # 时值间隔标记向栏内收缩的距离（px）
 INTERVAL_INSET_PX = 0.0
 
+# 附点时值判定容差（拍）。官谱与拟合输出中的附点时值均为精确值
+# （如附点 16 分 = 0.375 拍 = 6/16），超出容差的近似间隔按就近整数分音兜底。
+DOTTED_LABEL_TOLERANCE_BEATS = 1e-6
+
+
+def interval_label(interval: float) -> str:
+    """间隔（拍）→ 时值标签。
+
+    三级判定：
+    1. 精确附点：interval = 6/2^k（基础时值 4/2^k 的 1.5 倍，如 0.375 拍
+       = 附点 16 分）→ "N."（如 "16."、"32."）
+    2. 其余按就近 N 分音取整：label = round(4 / interval)（如 1/4 拍 →
+       "16"，1/3 拍 → "12"，0.2 拍（多 BPM 线精确写出的 20 分）→ "20"）
+    """
+    for exponent in (3, 4, 5, 6):
+        base = 2**exponent
+        if abs(interval - 6.0 / base) <= DOTTED_LABEL_TOLERANCE_BEATS:
+            return f"{base}."
+    return str(round(4.0 / interval))
+
 
 def compute_interval_markers(
     notes: list[NoteRenderInfo],
@@ -44,8 +64,9 @@ def compute_interval_markers(
     - 筛选 type IN (Tap=1, Hold=2) 的 Note，跨类型混合后按主谱面 beat 排序
     - 仅标记 0 < 间隔 <= MAX_INTERVAL_MARK_BEAT（默认 0.49，即小于 1/2 拍）
       的位置；间隔 1/2 拍（八分音符）及以上不标记
-    - 标记文字为 N 分音符刻度：label = round(4 / interval)，
-      如间隔 1/4 拍（16 分）→ "16"，1/8 拍（32 分）→ "32"
+    - 标记文字为 N 分音符刻度：精确附点为 "N."，其余 label = round(4 / interval)，
+      如间隔 1/4 拍（16 分）→ "16"，1/8 拍（32 分）→ "32"，0.375 拍
+      （附点 16 分）→ "16."
     - 标记位置取两个 Note 之间的间隔中点（而非第二个 Note 的位置），
       使标记落在间隔中央；栏索引按中点所属栏计算
 
@@ -62,7 +83,7 @@ def compute_interval_markers(
         interval = curr.beat - prev.beat  # 拍数差
 
         if 0 < interval <= MAX_INTERVAL_MARK_BEAT:
-            label = str(round(4.0 / interval))
+            label = interval_label(interval)
             mid_beat = (prev.beat + curr.beat) / 2.0  # 间隔中点
             markers.append(
                 (mid_beat, float(int(mid_beat // column_beats)), label)
