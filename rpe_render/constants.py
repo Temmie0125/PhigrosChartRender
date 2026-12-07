@@ -183,6 +183,11 @@ COUNT_MARK_FONT_SIZE: float = 7.0
 # 实验性官谱分音拟合（默认关闭，可能改变 Note 的实际开始位置）。
 FIT_OFFICIAL_DIVISIONS: bool = False
 
+# 节奏提示人工覆盖（RHYTHM_OVERRIDES）：条目列表，按"谱面 + display 拍区间"
+# 覆盖分音拟合位置或仅改时值标记文字。schema 见 rpe_render/rhythm_overrides.py
+# 模块文档；空列表 = 无覆盖。校验失败的条目告警并跳过，不中断渲染。
+RHYTHM_OVERRIDES: list = []
+
 # 谱面左右镜像（默认关闭）：Note positionX、判定线 moveX/rotate 事件值
 # 整体取反，最终横向坐标与原谱面关于 x=0 对称。
 MIRROR: bool = False

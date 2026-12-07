@@ -126,6 +126,15 @@ def parse_args(argv: list[str] | None = None):
         help="实验性：拟合官谱常见的非 2 次幂分音（默认关闭）",
     )
     parser.add_argument(
+        "--rhythm-overrides",
+        type=Path,
+        default=None,
+        help=(
+            "节奏提示人工覆盖 JSON 文件路径（谱面+拍区间粒度，"
+            "schema 见 docs 或 rhythm_overrides.py 模块文档）"
+        ),
+    )
+    parser.add_argument(
         "--mirror",
         action="store_true",
         default=MIRROR,
@@ -182,6 +191,28 @@ def parse_args(argv: list[str] | None = None):
         suffix = "jpg" if args.format == "jpeg" else args.format
         output_path = Path(f"output.{suffix}")
 
+    # 覆盖条目合并：配置文件常量 RHYTHM_OVERRIDES 在前，--rhythm-overrides
+    # 文件条目在后（同区间时后者条目后应用、以后应用者为准的语义由调用方
+    # 数据决定；同键覆盖时 apply 顺序即优先级）。
+    import json
+
+    from .constants import RHYTHM_OVERRIDES
+
+    override_entries: list = list(RHYTHM_OVERRIDES or [])
+    if args.rhythm_overrides is not None:
+        try:
+            with open(args.rhythm_overrides, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"无法读取 --rhythm-overrides 文件 {args.rhythm_overrides}: {exc}"
+            ) from exc
+        if isinstance(data, dict):
+            data = data.get("overrides", [])
+        if not isinstance(data, list):
+            raise ValueError("--rhythm-overrides 文件顶层必须是列表或 {overrides: [...]}")
+        override_entries.extend(data)
+
     return RenderConfig(
         chart_path=args.chart,
         background_path=args.background,
@@ -192,6 +223,7 @@ def parse_args(argv: list[str] | None = None):
         preview_bg_alpha=args.preview_bg_alpha,
         track_bg_alpha=args.track_bg_alpha,
         fit_official_divisions=args.fit_official_divisions,
+        rhythm_overrides=override_entries,
         mirror=args.mirror,
         smart_column_beats=args.column_beats == "auto",
         column_beats=(

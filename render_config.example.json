@@ -54,7 +54,12 @@
   "BEAT_MARK_FONT_SIZE": 8.0,
   "BPM_MARK_FONT_SIZE": 7.0,
   "COUNT_MARK_FONT_SIZE": 7.0,
-  "FIT_OFFICIAL_DIVISIONS": false,
+    "FIT_OFFICIAL_DIVISIONS": false,
+  "_RHYTHM_OVERRIDES_说明": "节奏提示人工覆盖条目列表（键名 RHYTHM_OVERRIDES），按'谱面+display 拍闭区间'覆盖拟合位置或仅改时值标记文字；schema 见 rpe_render/rhythm_overrides.py 模块文档。示例见下（去掉 _ 前缀即可生效）",
+  "_RHYTHM_OVERRIDES_示例": [
+    {"chart": "曲名", "beat_range": [267.625, 270.84375], "mode": "pattern", "divisions": [24, 24, 10, 10, 10, 10, 10, 20, 20, 20, 20]},
+    {"beat_range": [283.0, 285.0], "mode": "labels_only", "divisions": [16, 16, 16, 16, 16]}
+  ],
   "MIRROR": false,
   "BPM_SCALE": 1.0,
   "NOTE_BOMB_RENDER_LIMIT": 4,

@@ -56,6 +56,8 @@ class RenderOptions(BaseModel):
     # 0 means automatic worker selection; positive values override it per job.
     tile_workers: int = Field(0, ge=0, le=32)
     fit_official_divisions: bool = FIT_OFFICIAL_DIVISIONS
+    # 节奏提示人工覆盖条目（谱面+拍区间粒度）；结构校验在 RenderConfig 完成
+    rhythm_overrides: list[dict] = Field(default_factory=list)
     mirror: bool = MIRROR
     smart_column_beats: bool = SMART_COLUMN_BEATS
     column_beats: int = Field(COLUMN_BEATS, ge=16, le=128, multiple_of=4)
@@ -224,6 +226,7 @@ class JobManager:
                     None if job.options.tile_workers == 0 else job.options.tile_workers
                 ),
                 fit_official_divisions=job.options.fit_official_divisions,
+                rhythm_overrides=job.options.rhythm_overrides,
                 mirror=job.options.mirror,
                 smart_column_beats=job.options.smart_column_beats,
                 column_beats=job.options.column_beats,
@@ -322,6 +325,9 @@ async def create_job(
     background_brightness: float = Form(BACKGROUND_BRIGHTNESS),
     tile_workers: int = Form(0, ge=0, le=32),
     fit_official_divisions: bool = Form(FIT_OFFICIAL_DIVISIONS),
+    # JSON 字符串形式的覆盖条目列表（multipart 表单不支持嵌套结构）：
+    # '[{"beat_range": [267.625, 270.84375], "mode": "pattern", "divisions": [...]}]'
+    rhythm_overrides: str | None = Form(None),
     mirror: bool = Form(MIRROR),
     smart_column_beats: bool = Form(SMART_COLUMN_BEATS),
     column_beats: int = Form(COLUMN_BEATS, ge=16, le=128, multiple_of=4),
@@ -333,6 +339,21 @@ async def create_job(
         normalized_bpm_scale = normalize_bpm_scale(bpm_scale)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    parsed_overrides: list[dict] = []
+    if rhythm_overrides:
+        import json
+
+        try:
+            parsed = json.loads(rhythm_overrides)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail=f"rhythm_overrides 不是合法 JSON: {exc}"
+            ) from exc
+        if not isinstance(parsed, list):
+            raise HTTPException(
+                status_code=422, detail="rhythm_overrides 必须是 JSON 数组"
+            )
+        parsed_overrides = parsed
     options = RenderOptions(
         dpi=dpi,
         format=format,
@@ -346,6 +367,7 @@ async def create_job(
         background_brightness=background_brightness,
         tile_workers=tile_workers,
         fit_official_divisions=fit_official_divisions,
+        rhythm_overrides=parsed_overrides,
         mirror=mirror,
         smart_column_beats=smart_column_beats,
         column_beats=column_beats,

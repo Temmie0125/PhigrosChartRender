@@ -96,8 +96,9 @@ class RenderConfig:
         background_blur_sigma: float = BACKGROUND_BLUR_SIGMA,
         background_brightness: float = BACKGROUND_BRIGHTNESS,
         tile_workers: int | None = None,
-        fit_official_divisions: bool = FIT_OFFICIAL_DIVISIONS,
-        mirror: bool = MIRROR,
+    fit_official_divisions: bool = FIT_OFFICIAL_DIVISIONS,
+    rhythm_overrides: list | None = None,
+    mirror: bool = MIRROR,
         smart_column_beats: bool = SMART_COLUMN_BEATS,
         column_beats: int = COLUMN_BEATS,
         bpm_scale: float = BPM_SCALE,
@@ -122,6 +123,10 @@ class RenderConfig:
             None if normalized_tile_workers == 0 else normalized_tile_workers
         )
         self.fit_official_divisions = bool(fit_official_divisions)
+        from .rhythm_overrides import normalize_overrides
+
+        # 人工覆盖条目在构造时校验归一；非法条目告警跳过
+        self.rhythm_overrides = normalize_overrides(rhythm_overrides)
         self.mirror = bool(mirror)
         self.smart_column_beats = bool(smart_column_beats)
         self.column_beats = int(column_beats)
@@ -209,6 +214,16 @@ def render(config: RenderConfig) -> None:
     if config.mirror:
         mirror_chart(chart)
         logger.info("Applied horizontal mirror to chart")
+    # 人工覆盖先于拟合：pattern/division/positions 直接改写 Tap/Hold 目标拍
+    # （吸附到标准分音网格的覆盖值随后不会被拟合二次移动）；labels_only 只
+    # 生成标记文字映射，在 Phase 4 传给标记层。
+    if config.rhythm_overrides:
+        from .rhythm_overrides import apply_position_overrides, resolve_label_overrides
+
+        apply_position_overrides(chart, config.rhythm_overrides)
+        label_overrides = resolve_label_overrides(chart, config.rhythm_overrides)
+    else:
+        label_overrides = {}
     # 官谱的特殊分音是格式固有特征，检测到后自动拟合；RPE 仍遵循显式开关。
     # 启用 BPM 缩放的官谱跳过拟合：官谱时值固定在 T 网格（1/32 书写拍）上，
     # 不存在 12/24 分音的量化漂移——个别谱面正是以 N 倍 BPM 书写来绕开该
@@ -384,7 +399,7 @@ def render(config: RenderConfig) -> None:
         render_hold_trajectory(ax, hi)
 
     # 右侧标记（时值间隔 + 累计计数），在 Note 之上
-    render_markers(ax, columns, notes_info)
+    render_markers(ax, columns, notes_info, label_overrides or None)
 
     # 受影响栏水平分布小区域（背景与主栏轨道一致，内容与 Note 同级）
     render_affected_areas(

@@ -83,6 +83,7 @@ python -m rpe_render chart.json --bg art.png -o out.jpg --format jpg --dpi 300 \
 | `--preview-bg-alpha` | 谱面预览区半透明黑色底色透明度（0.0 关闭 ~ 1.0） | 0.55 |
 | `--track-bg-alpha` | 每条 Note 轨道区域额外加深透明度（0.0 关闭 ~ 1.0） | 0.75 |
 | `--fit-official-divisions` | 启用官谱分音拟合（实验性，仅 Tap/Hold） | 关闭 |
+| `--rhythm-overrides` | 节奏提示人工覆盖 JSON 文件（谱面+拍区间粒度，schema 见 `rpe_render/rhythm_overrides.py` 模块文档） | 无 |
 | `--column-beats` | 每栏拍数：`auto` 智能选择，或指定 16–128 且为 4 的倍数 | `auto` |
 | `--bpm-scale` | BPM 缩放倍率：`1/4`、`1/3`、`1/2`、`1`、`2`、`3`、`4` 之一（支持分数与浮点写法） | `1`（不缩放） |
 
@@ -96,7 +97,9 @@ python -m rpe_render chart.json --bg art.png -o out.jpg --format jpg --dpi 300 \
 > 官谱只能直接书写 2 的整数次幂分音，12、20、24 等特殊分音由两类写法产生，拟合会分别处理：
 > - **多 BPM 判定线精确书写**：在 f = 基准BPM/线BPM ≠ 1 的线上写精确 2 幂时值，sounding 即为任意整数分音（如 0.8 系数线上的书写 16 分精确 sounding 为 20 分）。这类区间是精确节奏边界，拟合保持原位；时值标记按 sounding 值标注（如 "20"、"40"）。
 > - **1/32 交错近似**：按理想间隔累积舍入到整数 T 网格（12 分 → 每拍 `(11,10,11)`，24 分 → `(5,6)` 循环，10 分 → 每 2 拍 `(13,13,12,13,13)` 等），含 ±2T 手写粗糙变体（如 `(12,9,11)`）。规则命中时整段吸附到均匀分音网格；未命中回落到通用容差拟合。
-> 附点时值（如 12T = 附点 16 分 = 0.375 拍）是精确书写值，不参与拟合，时值标记显示为 "16."、"32." 等。
+> - **复合节奏型**：混合分音写法（如"24 分三连音后接 12 分" = `(6,6,10,10)T`、`16 48 12 12` = `(8,3,10,11)T`、`24 24 10×5 20×4` 等）按谱库普查实证的复合模板整段吸附；两端落在整拍/半拍上的短链另有"Σ 时值 = 端点跨度"的乐理时值兜底。
+> - **拍点锚定相位**：书写位置在整拍/半拍上的节拍拟合后保持原位（不变量），并反向决定理想网格的相位——"表面等距"写法（如首音前移 1/32 使后续等距）会被还原为真实节奏网格。
+> 附点/双附点时值（如 12T = 附点 16 分 = 0.375 拍、14T = 双附点 16 分 = 0.4375 拍）是精确书写值，不参与拟合，时值标记显示为 "16."、"16.." 等。
 > 官谱检测到后会自动执行拟合；RPE JSON 仍需通过 `--fit-official-divisions` 显式开启。
 > 启用 `--bpm-scale` 的官谱会跳过拟合：官谱时值固定在 T 网格上，不存在特殊分音的量化漂移（N 倍 BPM 书写的谱面正是绕开了该限制），拟合没有收益，且高密度时值下拟合耗时可能失控。
 
@@ -197,6 +200,12 @@ API 使用内存任务队列和本地临时目录。任务结果默认保留 30 
 `FIT_OFFICIAL_DIVISIONS` / `--fit-official-divisions` 可为 RPE 谱面显式开启实验性的分音拟合，
 默认关闭；官谱检测到后会自动开启。它只调整 Tap/Hold 起始时间，Drag/Flick 不参与拟合。
 
+`RHYTHM_OVERRIDES` / `--rhythm-overrides <file>` 提供节奏提示人工覆盖：按"谱面 + display 拍闭区间"
+粒度覆盖拟合结果。模式：`pattern`（逐间隔分音链式吸附）、`division`（均匀网格）、`positions`
+（逐 Note 绝对拍）、`labels_only`（只改时值标记文字、不动 Note 位置，适合微小间隔）。条目可选
+`chart` 字段与 META 名称精确匹配；校验失败的条目告警跳过，不中断渲染。完整 schema 见
+`rpe_render/rhythm_overrides.py` 模块文档。
+
 ### API 请求字段
 
 `POST /api/v1/charts/metadata` 和 `POST /api/v1/jobs` 均使用 `multipart/form-data`，
@@ -212,6 +221,7 @@ API 使用内存任务队列和本地临时目录。任务结果默认保留 30 
 | `background_blur_sigma` | `15` | 曲绘高斯模糊强度，0–100 |
 | `background_brightness` | `0.75` | 曲绘亮度，0–2 |
 | `fit_official_divisions` | `false` | 实验性官谱分音拟合 |
+| `rhythm_overrides` | `[]` | 节奏提示人工覆盖条目（JSON 数组字符串），结构校验失败整条告警跳过 |
 | `smart_column_beats` | `true` | 自动选择每栏拍数，使画布比例尽量接近 16:9 |
 | `column_beats` | `64` | 关闭自动选择时的每栏拍数，16–128 且为 4 的倍数 |
 | `name` / `charter` / `level` / `composer` | 空 | 覆盖底部信息栏对应字段 |
