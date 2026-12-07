@@ -40,6 +40,10 @@ RULE_SLOP_STEP_RATIO = 0.25
 # 不是近似写法的成员，含此类成员的窗口不参与规则匹配。
 NATIVE_WRITTEN_T = frozenset((1, 2, 4, 8, 16, 32, 64, 128, 256))
 
+# 乐理刻度集合（round(4/interval) 的合法输出，配合时值标记的附点/双附点
+# 精确判定）：通用路径产出非乐理刻度标签的候选须通过保守双检。
+_STANDARD_ROUND_DIVISIONS = frozenset((3, 4, 5, 6, 7, 8, 10, 12, 16, 20, 24, 32, 48, 64, 128))
+
 # ==================== 复合节奏模板（M1） ====================
 # 混合分音的官谱写法（如"24 分三连音后接 12 分"）不能用单一分音网格表示，
 # 通用贪心会将其切成局部伪网格（6T 被吸成 20 分、7T 序列吸附到 division-18
@@ -343,6 +347,24 @@ def _candidate_division(
                 continue
             if not _snap_targets_ok(points, start, end, interval, phi):
                 continue
+            # 拍点锚会把窗口中部相位重对中、使旧代码因远端累积偏差拒绝的
+            # 伪网格（division-11/21 混合步长等）重新可达。只对"产出非乐理
+            # 刻度标签"的候选做保守双检（拍点锚吸附与旧式 anchor 相对对齐
+            # 须同时成立）；产出标准刻度的候选（如 12/24 分吸附）不受影响。
+            produced_labels = {round(division / step) for step in set(steps)}
+            if produced_labels - _STANDARD_ROUND_DIVISIONS:
+                anchor = points[start].beat
+                if any(
+                    abs(
+                        anchor
+                        + round((points[index].beat - anchor) / interval) * interval
+                        - points[index].beat
+                    )
+                    > GRID_ALIGNMENT_TOLERANCE_BEATS
+                    for index in range(start, end + 1)
+                    if points[index].movable
+                ):
+                    continue
             return _Fit(interval, phi, False)
     return None
 
@@ -543,21 +565,22 @@ def _dual_pin_match(
         nonlocal best
         if best is not None and dev > best[0]:
             return
+        # 点 k 的位置约束（拍点锚 / 已确立点）在进入 k 时检查：
+        # 此处 cum 即点 k 的累积时值（前 k 个间隔之和）。
+        limit = pin_limits.get(k)
+        if limit is not None and abs(cum - limit) > 1e-6:
+            return
         if k == count:
             if abs(cum - span_t) <= DUAL_PIN_SUM_TOLERANCE_T and (
                 best is None or dev < best[0]
             ):
                 best = (dev, tuple(chosen))
             return
-        limit = pin_limits.get(k)
         for value in options[k]:
-            next_cum = cum + value
-            if limit is not None and abs(next_cum - limit) > 1e-6:
-                continue
             chosen.append(value)
             walk(
                 k + 1,
-                next_cum,
+                cum + value,
                 dev + abs(written[k] - value) + _dual_pin_value_penalty(value),
                 chosen,
             )
