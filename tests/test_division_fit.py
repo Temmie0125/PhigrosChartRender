@@ -341,8 +341,13 @@ def test_rule_table_positive_and_negative_matches():
     assert _official_rule_division([11.0, 10.0, 11.0, 8.0]) is None
 
 
-def test_rule_skips_window_with_drag_only_beats():
-    """窗口含仅 Drag 占据的节拍时不参与规则匹配（Tap 移动会与原位 Drag 错位）。"""
+def test_drag_only_beat_fits_taps_but_drag_stays():
+    """窗口含仅 Drag 占据的节拍不再整体拒绝：Tap 吸附到网格，Drag 保持原位。
+
+    拟合只移动 Tap/Hold；不可移动节拍不参与吸附也不设限（拖键/滑键的
+    可玩时值以谱面书写值为准）。同一拍上 Tap 移动、Drag 不动的既有行为
+    见 test_rule_fires_when_drag_shares_beat_with_tap。
+    """
     line = SimpleNamespace(
         bpm_factor=1.0,
         notes=[
@@ -353,9 +358,11 @@ def test_rule_skips_window_with_drag_only_beats():
         ],
     )
     chart = ChartData([], SimpleNamespace(), [], [line])
-    before = [n.start_time_beat for n in line.notes]
-    assert fit_official_divisions(chart) == 0
-    assert [n.start_time_beat for n in line.notes] == before
+    assert fit_official_divisions(chart) == 1
+    drag = line.notes[1]
+    assert drag.start_time_beat == 12 / 32
+    taps = [n for n in line.notes if n.type == 1]
+    assert [n.start_time_beat for n in taps] == pytest.approx([0.0, 2 / 3, 1.0])
 
 
 def test_rule_fires_when_drag_shares_beat_with_tap():
@@ -376,3 +383,132 @@ def test_rule_fires_when_drag_shares_beat_with_tap():
     assert [n.start_time_beat for n in taps] == pytest.approx([0.0, 1 / 3, 2 / 3, 1.0])
     drag = line.notes[1]
     assert drag.start_time_beat == 12 / 32
+
+
+# ==================== 拍点锚定 / 复合模板 / 双端兜底 ====================
+
+
+def test_uniform_rule_crosses_composite_claim_when_agreeing():
+    """均匀 24 分段被复合模板部分占用后，规则仍应整段吸附（263 拍型）。
+
+    (5,5,5,5)+12T：模板命中尾段 (5,5,12)，规则命中整段 (5,5,5,5)；共享点
+    吸附目标一致时规则窗口跨越模板占用，否则头部 5T 间隔将失配。
+    """
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, value) for value in (0.0, 5 / 32, 10 / 32, 15 / 32, 20 / 32, 1.0)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 4
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [0.0, 1 / 6, 1 / 3, 1 / 2, 2 / 3, 1.0]
+    )
+
+
+def test_generic_rejects_half_integer_disguise_on_odd_division():
+    """均匀 12T（双附点 16 分）链不得吸附到奇数除数全偶步长的伪网格。
+
+    窗口中部整拍/半拍锚（48T = 1.5 拍）会把锚点相对偏差对半分摊，使
+    division-21 全 2 步（等效 10.5 分音）重新可达；该读法非真实节奏。
+    """
+    times = [0, 12, 24, 36, 48, 60, 72, 84, 96]
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, value) for value in (t / 32 for t in times)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 0
+    assert [n.start_time_beat for n in line.notes] == pytest.approx(
+        [t / 32 for t in times]
+    )
+
+
+def test_multiline_same_factor_rule_fires():
+    """同一乐句跨判定线（factor 相同）时规则预检仍然生效（507 拍型）。"""
+    line_a = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, 0.0), note(1, 12 / 32)],
+    )
+    line_b = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, 21 / 32), note(1, 1.0)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line_a, line_b])
+    assert fit_official_divisions(chart) == 2
+    assert [n.start_time_beat for n in line_a.notes] == pytest.approx(
+        [0.0, 1 / 3]
+    )
+    assert [n.start_time_beat for n in line_b.notes] == pytest.approx(
+        [2 / 3, 1.0]
+    )
+
+
+def test_multiline_different_factor_rule_still_rejected():
+    """跨线但 factor 不同：书写 T 比较失效，规则预检不得命中。"""
+    line_a = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[note(1, 0.0), note(1, 12 / 32)],
+    )
+    line_b = SimpleNamespace(
+        bpm_factor=0.8,
+        notes=[note(1, 21 / 32 / 0.8), note(1, 1.0 / 0.8)],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line_a, line_b])
+    before_a = [n.start_time_beat for n in line_a.notes]
+    fit_official_divisions(chart)
+    assert [n.start_time_beat for n in line_a.notes] == before_a
+
+
+def test_beat_aligned_points_never_move_under_template_crossing():
+    """拍点不变量：整拍/半拍书点在任何阶段的吸附后保持原位。
+
+    拍点上的 Drag-only 节拍既不被移动，也作为相位锚参与链式吸附。
+    """
+    line = SimpleNamespace(
+        bpm_factor=1.0,
+        notes=[
+            note(1, 0.0),
+            note(1, 6 / 32),
+            note(1, 12 / 32),
+            note(1, 22 / 32),
+            note(4, 1.0),  # Drag-only 整拍：锚定相位且不移动
+        ],
+    )
+    chart = ChartData([], SimpleNamespace(), [], [line])
+    assert fit_official_divisions(chart) == 3
+    drag = line.notes[4]
+    assert drag.start_time_beat == 1.0
+    taps = [n for n in line.notes if n.type == 1]
+    assert [n.start_time_beat for n in taps] == pytest.approx(
+        [0.0, 1 / 6, 1 / 3, 2 / 3]
+    )
+
+
+def test_dual_pin_fallback_requires_exact_span_sum():
+    """双端锚定兜底的跨度硬约束：Σ 乐理时值必须精确等于端点跨度。"""
+    from rpe_render.division_fit import _dual_pin_match, _RhythmPoint
+
+    # (37,15,6,6)T：唯一精确和为 (128/3, 16, 32/6, 32/6)T = 2 拍
+    pts = [
+        _RhythmPoint(0.0, 0, 1.0, 0.0, True),
+        _RhythmPoint(37 / 32, 0, 1.0, 37.0, True),
+        _RhythmPoint(52 / 32, 0, 1.0, 52.0, True),
+        _RhythmPoint(58 / 32, 0, 1.0, 58.0, False),
+        _RhythmPoint(2.0, 0, 1.0, 64.0, False),
+    ]
+    snaps = _dual_pin_match(pts, 0, 4)
+    assert snaps is not None
+    assert snaps[37 / 32] == pytest.approx(7 / 6)
+    assert snaps[52 / 32] == pytest.approx(5 / 3)
+    # 不可移动节拍不出现在吸附映射中
+    assert 58 / 32 not in snaps
+
+    # 改变端点跨度后同一时值组合不再精确求和 → 不命中
+    pts_bad = [
+        pts[0],
+        pts[1],
+        pts[2],
+        pts[3],
+        _RhythmPoint(2.03125, 0, 1.0, 65.0, False),
+    ]
+    assert _dual_pin_match(pts_bad, 0, 4) is None

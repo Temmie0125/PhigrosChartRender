@@ -72,3 +72,92 @@ def test_multibpm_official_exact_run_unfitted_and_labeled():
     assert beats == pytest.approx([0.0, 0.25, 0.5, 0.7, 0.9, 1.0, 1.25, 1.5, 1.7, 1.9, 2.0])
     labels = [m[2] for m in compute_interval_markers(_tap_infos(chart))]
     assert labels == ["16", "16", "20", "20", "40"] * 2
+
+
+# ==================== 复合节奏模板 / 拍点锚定 / 双附点 / 乐理兜底 ====================
+# 以下 fixture 均为合成官谱（不引用外部谱面路径），复刻人工验收发现的真实
+# 写法：混合分音复合型、"表面等距"首音前移、精确双附点串、乐理兜底链。
+
+
+def test_composite_24_24_12_12_fitted_and_labeled():
+    """每拍 (6,6,10,10)T = 24分三连音+12分：模板整段吸附，Drag-only 拍点不动。"""
+    chart = parse_chart(FIXTURES / "composite_24_24_12.json")
+    assert fit_official_divisions(chart) == 6
+    beats = [
+        map_line_beat(line, n.start_time_beat) for line in chart.judge_line_list
+        for n in line.notes
+    ]
+    assert beats == pytest.approx(
+        [0.0, 1 / 6, 1 / 3, 2 / 3, 1.0, 2.0, 2 + 1 / 6, 2 + 1 / 3, 2 + 2 / 3, 3.0]
+    )
+    labels = [m[2] for m in compute_interval_markers(_tap_infos(chart))]
+    assert labels == ["24", "24", "12", "24", "24", "12"]
+
+
+def test_composite_16_48_12_12_fitted_and_labeled():
+    """(8,3,10,11)T = 16,48,12,12：3T 是 48 分（1/12 拍）的粗糙书写。"""
+    chart = parse_chart(FIXTURES / "composite_16_48_12_12.json")
+    assert fit_official_divisions(chart) == 2
+    beats = [
+        map_line_beat(line, n.start_time_beat) for line in chart.judge_line_list
+        for n in line.notes
+    ]
+    assert beats == pytest.approx([0.0, 0.25, 1 / 3, 2 / 3, 1.0])
+    labels = [m[2] for m in compute_interval_markers(_tap_infos(chart))]
+    assert labels == ["16", "48", "12", "12"]
+
+
+def test_shifted_tenth_run_end_pinned_and_labeled():
+    """首 Tap 前移 1T 的表面等距 10 分音：整拍尾点锚定相位，还原真实节奏。"""
+    chart = parse_chart(FIXTURES / "shifted_tenth_official.json")
+    assert fit_official_divisions(chart) == 5
+    beats = [
+        map_line_beat(line, n.start_time_beat) for line in chart.judge_line_list
+        for n in line.notes
+    ]
+    assert beats == pytest.approx([2.0, 2.4, 2.8, 3.2, 3.6, 4.0])
+    labels = [m[2] for m in compute_interval_markers(_tap_infos(chart))]
+    assert labels == ["10", "10", "10", "10", "10"]
+
+
+def test_exact_double_dotted_run_not_fitted_and_labeled():
+    """精确双附点 16 分串（14T）夹在整拍之间：拟合不得移动，标签 "16.."。"""
+    chart = parse_chart(FIXTURES / "double_dotted_official.json")
+    assert fit_official_divisions(chart) == 0
+    beats = [
+        map_line_beat(line, n.start_time_beat) for line in chart.judge_line_list
+        for n in line.notes
+    ]
+    assert beats == pytest.approx([t / 32 for t in (0, 8, 22, 36, 50, 64, 72)])
+    labels = [m[2] for m in compute_interval_markers(_tap_infos(chart))]
+    assert labels == ["16", "16..", "16..", "16..", "16..", "16"]
+
+
+def test_septuplet_chain_dual_pin_fitted_without_labels():
+    """(37,15,4,8)T = 24/7分+8分+24分+24分：双端整拍兜底，Drag/Flick 不动。
+
+    修正后首间隔 7/6 拍、次间隔 1/2 拍均超标记阈值，该段不再产生任何标签。
+    """
+    chart = parse_chart(FIXTURES / "septuplet_chain_official.json")
+    assert fit_official_divisions(chart) == 2
+    beats = [
+        map_line_beat(line, n.start_time_beat) for line in chart.judge_line_list
+        for n in line.notes
+    ]
+    # 链理想解: (24/7分, 8分, 24分, 24分) → Tap3 = 7/6 + 1/2 = 5/3
+    assert beats == pytest.approx([0.0, 7 / 6, 5 / 3, 58 / 32, 2.0])
+    labels = [m[2] for m in compute_interval_markers(_tap_infos(chart))]
+    assert labels == []
+
+
+def test_composite_24_32_32_fitted_with_native_pins():
+    """(5,4,4)T = 24,32,32：精确 4T 成员作相位锚不动，5T 成员吸附到 1/6 网格。"""
+    chart = parse_chart(FIXTURES / "composite_24_32_32.json")
+    assert fit_official_divisions(chart) == 1
+    beats = [
+        map_line_beat(line, n.start_time_beat) for line in chart.judge_line_list
+        for n in line.notes
+    ]
+    assert beats == pytest.approx([5 / 6, 1.0, 9 / 8, 5 / 4, 1.5])
+    labels = [m[2] for m in compute_interval_markers(_tap_infos(chart, lo=0.8, hi=1.3))]
+    assert labels == ["24", "32", "32"]

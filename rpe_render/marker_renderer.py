@@ -33,8 +33,9 @@ COUNT_TEXT_COLOR = MARKER_TEXT_COLOR
 # 时值间隔标记向栏内收缩的距离（px）
 INTERVAL_INSET_PX = 0.0
 
-# 附点时值判定容差（拍）。官谱与拟合输出中的附点时值均为精确值
-# （如附点 16 分 = 0.375 拍 = 6/16），超出容差的近似间隔按就近整数分音兜底。
+# 附点/双附点时值判定容差（拍）。官谱与拟合输出中的附点时值均为精确值
+# （如附点 16 分 = 0.375 拍 = 6/16，双附点 16 分 = 0.4375 拍 = 7/16），
+# 超出容差的近似间隔按就近整数分音兜底。
 DOTTED_LABEL_TOLERANCE_BEATS = 1e-6
 
 
@@ -44,19 +45,26 @@ def interval_label(interval: float) -> str:
     三级判定：
     1. 精确附点：interval = 6/2^k（基础时值 4/2^k 的 1.5 倍，如 0.375 拍
        = 附点 16 分）→ "N."（如 "16."、"32."）
-    2. 其余按就近 N 分音取整：label = round(4 / interval)（如 1/4 拍 →
+    2. 精确双附点：interval = 7/2^k（基础时值的 1.75 倍，如 0.4375 拍
+       = 双附点 16 分，官谱 14T 书写）→ "N.."（如 "16.."、"32.."）
+    3. 其余按就近 N 分音取整：label = round(4 / interval)（如 1/4 拍 →
        "16"，1/3 拍 → "12"，0.2 拍（多 BPM 线精确写出的 20 分）→ "20"）
     """
     for exponent in (3, 4, 5, 6):
         base = 2**exponent
         if abs(interval - 6.0 / base) <= DOTTED_LABEL_TOLERANCE_BEATS:
             return f"{base}."
+    for exponent in (3, 4, 5, 6):
+        base = 2**exponent
+        if abs(interval - 7.0 / base) <= DOTTED_LABEL_TOLERANCE_BEATS:
+            return f"{base}.."
     return str(round(4.0 / interval))
 
 
 def compute_interval_markers(
     notes: list[NoteRenderInfo],
     column_beats: float = COLUMN_BEATS,
+    label_overrides: dict[float, str] | None = None,
 ) -> list[tuple[float, float, str]]:
     """计算时值间隔标记。
 
@@ -66,7 +74,9 @@ def compute_interval_markers(
       的位置；间隔 1/2 拍（八分音符）及以上不标记
     - 标记文字为 N 分音符刻度：精确附点为 "N."，其余 label = round(4 / interval)，
       如间隔 1/4 拍（16 分）→ "16"，1/8 拍（32 分）→ "32"，0.375 拍
-      （附点 16 分）→ "16."
+      （附点 16 分）→ "16."，0.4375 拍（双附点 16 分）→ "16.."
+    - ``label_overrides``（RHYTHM_OVERRIDES labels_only 模式，键 = 间隔起点
+      拍）优先于自动判定，仅改文字不动 Note 位置
     - 标记位置取两个 Note 之间的间隔中点（而非第二个 Note 的位置），
       使标记落在间隔中央；栏索引按中点所属栏计算
 
@@ -83,7 +93,11 @@ def compute_interval_markers(
         interval = curr.beat - prev.beat  # 拍数差
 
         if 0 < interval <= MAX_INTERVAL_MARK_BEAT:
-            label = interval_label(interval)
+            label = None
+            if label_overrides:
+                label = label_overrides.get(round(prev.beat, 9))
+            if label is None:
+                label = interval_label(interval)
             mid_beat = (prev.beat + curr.beat) / 2.0  # 间隔中点
             markers.append(
                 (mid_beat, float(int(mid_beat // column_beats)), label)
@@ -197,10 +211,12 @@ def render_markers(
     ax: Axes,
     columns: list[ColumnInfo],
     notes: list[NoteRenderInfo],
+    label_overrides: dict[float, str] | None = None,
 ) -> None:
     """在 Axes 上绘制所有标记（时值间隔 + 累计计数）。
 
-    - 时值间隔标记：栏内侧右缘（向内靠），颜色 #666666，字号 7
+    - 时值间隔标记：栏内侧右缘（向内靠），颜色 #666666，字号 7；
+      ``label_overrides``（RHYTHM_OVERRIDES labels_only）优先于自动判定
     - 累计计数标记：栏外侧，颜色 #333333，字号 7
     """
     if not columns:
@@ -208,7 +224,9 @@ def render_markers(
 
     # ---- 时值间隔标记（栏内右缘，与外侧计数错开）----
     column_beats = columns[0].column_beats
-    for beat, col_index, label in compute_interval_markers(notes, column_beats):
+    for beat, col_index, label in compute_interval_markers(
+        notes, column_beats, label_overrides
+    ):
         if col_index < 0 or col_index >= len(columns):
             continue
         col = columns[int(col_index)]
