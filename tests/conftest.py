@@ -37,6 +37,11 @@ def vertical_line_chart_path() -> Path:
 
 
 @pytest.fixture(scope="session")
+def multi_y_chart_path() -> Path:
+    return FIXTURES_DIR / "vertical_line_multi_y_chart.json"
+
+
+@pytest.fixture(scope="session")
 def real_chart_path() -> Path:
     return RESOURCES_DIR / "chart.json"
 

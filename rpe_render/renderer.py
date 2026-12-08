@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from math import ceil, cos, radians
+from math import ceil, cos, radians, sin
 from pathlib import Path
 
 import matplotlib
@@ -279,13 +279,16 @@ def render(config: RenderConfig) -> None:
             end_beat = map_line_beat(line, local_end_beat)
             pose = judge_line_pose_at(chart, line_index, local_beat)
             # 判定线上的 Note 沿判定线 X 轴落点；世界姿态负责父线变换。
+            # true_y 为真实世界 Y 落点（竖直线翻转视图的水平映射依据）。
             true_x = pose.x + note.position_x * cos(radians(pose.angle))
+            true_y = pose.y + note.position_x * sin(radians(pose.angle))
             col = min(int(t_beat // column_beats), num_columns - 1)
 
             notes_info.append(
                 NoteRenderInfo(
                     note=note,
                     true_x=true_x,
+                    true_y=true_y,
                     beat=t_beat,
                     end_beat=end_beat,
                     is_multitap=False,

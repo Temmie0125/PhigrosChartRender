@@ -144,6 +144,10 @@ class NoteRenderInfo:
     y_pixel_end: float  # 像素 Y 坐标（endTime，仅 Hold 有效）
     judge_line: object | None = None  # 来源判定线引用（供 Hold 轨迹采样）
     line_angle: float = 0.0  # note startTime 时判定线角度（度，4 层 rotateEvents 叠加）
+    # 游戏画面真实 Y 落点（判定线 y + positionX·sinθ，startTime 时刻）。
+    # 侧边小区域是竖直判定线翻转至水平方向的视图，水平位置按该落点映射，
+    # 多条竖直线据此按各自垂直落点自然分列。
+    true_y: float = 0.0
     # 判定线本地拍数；beat/end_beat 是映射到统一主谱面时间轴后的拍数。
     local_beat: float | None = None
     local_end_beat: float | None = None

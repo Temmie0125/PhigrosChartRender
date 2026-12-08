@@ -39,6 +39,7 @@ def make_info(
     column: int | None = None,
     judge_line=None,
     judge_line_name: str = "L",
+    true_y: float | None = None,
 ) -> NoteRenderInfo:
     end = end_beat if end_beat is not None else beat
     note = NoteData(
@@ -47,9 +48,15 @@ def make_info(
         end_time_beat=end,
         position_x=pos_x,
     )
+    # 仿真 renderer Phase 3a 的真实世界 Y 落点（无判定线 y 时仅 positionX 投影）
+    from math import radians, sin
+
+    if true_y is None:
+        true_y = pos_x * sin(radians(angle))
     return NoteRenderInfo(
         note=note,
         true_x=0.0,
+        true_y=true_y,
         beat=beat,
         end_beat=end,
         is_multitap=False,
@@ -382,10 +389,14 @@ class TestRenderAffectedAreas:
         assert rect.get_facecolor()[0] == pytest.approx(0.0)
         assert rect.get_edgecolor()[0] == pytest.approx(0.8)  # #CCCCCC
 
-        # 区域宽度 = 真实占用宽度（最左 note 左端 ~ 最右 note 右端）：
-        # 600 单位 positionX 差 × 主栏比例 + 图标宽
+        # 区域宽度 = 真实落点占用宽度（最左 note 左端 ~ 最右 note 右端）：
+        # true_y 跨度（600·sin80°）× 主栏比例 + 图标宽
         assert right - left == pytest.approx(
-            600.0 / (GAME_X_MAX - GAME_X_MIN) * COLUMN_WIDTH + NOTE_ICON_WIDTH
+            600.0
+            * np.sin(np.radians(80.0))
+            / (GAME_X_MAX - GAME_X_MIN)
+            * COLUMN_WIDTH
+            + NOTE_ICON_WIDTH
         )
 
         # 区域内图标：真实间距放置（与主栏同比例），最左 note 左端对齐区域左缘
@@ -403,9 +414,12 @@ class TestRenderAffectedAreas:
             # 54px 图标宽度
             assert x1 - x0 == pytest.approx(NOTE_ICON_WIDTH)
             centers.append((x0 + x1) / 2)
-        # 两图标中心距 = positionX 差 × 主栏比例（不再固定宽度压缩）
+        # 两图标中心距 = true_y 差 × 主栏比例（不再固定宽度压缩）
         assert centers[1] - centers[0] == pytest.approx(
-            600.0 / (GAME_X_MAX - GAME_X_MIN) * COLUMN_WIDTH
+            600.0
+            * np.sin(np.radians(80.0))
+            / (GAME_X_MAX - GAME_X_MIN)
+            * COLUMN_WIDTH
         )
         # 最左 note 左端恰好对齐区域左缘
         assert images[0].get_extent()[0] == pytest.approx(left)
@@ -517,12 +531,15 @@ class TestRenderAffectedAreas:
         assert all(img.get_zorder() == hold_z for img in images[:3])
         tap_img = images[3]
         assert tap_img.get_zorder() > hold_z
-        # Tap 图标位置按真实间距映射：锚点 p_min=0（Hold 的 pos_x），
-        # pos_x 100 → 主栏比例 33.3px + 半图标宽
+        # Tap 图标位置按真实落点映射：锚点 p_min=0（Hold 的 pos_x·sin80°），
+        # pos_x 100 → true_y 100·sin80° → 主栏比例 + 半图标宽
         left = 450 + AFFECTED_AREA_MARGIN_LEFT_PX
         expected_cx = (
             left
-            + 100.0 / (GAME_X_MAX - GAME_X_MIN) * COLUMN_WIDTH
+            + 100.0
+            * np.sin(np.radians(80.0))
+            / (GAME_X_MAX - GAME_X_MIN)
+            * COLUMN_WIDTH
             + NOTE_ICON_WIDTH / 2
         )
         assert (tap_img.get_extent()[0] + tap_img.get_extent()[1]) / 2 == pytest.approx(
@@ -537,3 +554,102 @@ class TestRenderAffectedAreas:
         render_affected_areas(ax, columns, segs, loader)
         assert list(ax.patches) == []
         assert ax.get_images() == []
+
+
+class TestMultiLineLandingColumns:
+    """多线竖直段按真实世界 Y 落点在侧边小区域分列（翻转视图语义）。"""
+
+    SCALE = COLUMN_WIDTH / (GAME_X_MAX - GAME_X_MIN)
+
+    @pytest.fixture()
+    def ax(self):
+        fig = plt.figure(figsize=(8, 8), dpi=100)
+        axes = fig.add_axes([0, 0, 1, 1])
+        axes.set_xlim(0, 1400)
+        axes.set_ylim(0, COLUMN_BEATS * BEAT_HEIGHT_PX)
+        yield axes
+        plt.close(fig)
+
+    @staticmethod
+    def _icon_centers(ax):
+        return [
+            (
+                (img.get_extent()[0] + img.get_extent()[1]) / 2,
+                (img.get_extent()[2] + img.get_extent()[3]) / 2,
+            )
+            for img in ax.get_images()
+        ]
+
+    def test_same_beat_two_lines_separate_columns(self, ax):
+        # 同拍双线（世界 y 0 / 405，posX 均为 0）：按真实落点分成两列，
+        # 列距 = Δy × scale；纵向仍在同一拍行（不引入纵向偏移）
+        notes = [
+            make_info(10.0, pos_x=0.0, angle=90.0, true_y=0.0),
+            make_info(10.0, pos_x=0.0, angle=90.0, true_y=405.0),
+        ]
+        columns = compute_columns(16.0, affected_columns={0})
+        segs = build_affected_segments(notes)
+        render_affected_areas(ax, columns, segs, _StubLoader())
+
+        assert len(ax.get_images()) == 2
+        centers = sorted(self._icon_centers(ax))
+        assert centers[0][1] == pytest.approx(10.0 * BEAT_HEIGHT_PX)
+        assert centers[1][1] == pytest.approx(10.0 * BEAT_HEIGHT_PX)
+        assert centers[1][0] - centers[0][0] == pytest.approx(405.0 * self.SCALE)
+
+    def test_landing_y_combines_line_y_and_position_x(self, ax):
+        # 同一条线（y=405）上 posX ±300 的 note：true_y = 405 ± 300，
+        # 线 y 在差值中相消，列距仅由 positionX 投影决定（90° 时即 posX 差）
+        notes = [
+            make_info(10.0, pos_x=-300.0, angle=90.0, true_y=105.0),
+            make_info(12.0, pos_x=300.0, angle=90.0, true_y=705.0),
+        ]
+        columns = compute_columns(16.0, affected_columns={0})
+        segs = build_affected_segments(notes)
+        render_affected_areas(ax, columns, segs, _StubLoader())
+
+        centers = sorted(self._icon_centers(ax))
+        assert centers[1][0] - centers[0][0] == pytest.approx(600.0 * self.SCALE)
+        # 区域宽度与跨度一致
+        widths = compute_affected_area_widths(segs)
+        assert widths[0] == pytest.approx(600.0 * self.SCALE + NOTE_ICON_WIDTH)
+
+    def test_multi_lines_three_columns(self, ax):
+        # 三条线真实落点 -405 / 0 / 405 → 区域内三列，列距 405×scale
+        notes = [
+            make_info(10.0, pos_x=0.0, angle=90.0, true_y=-405.0),
+            make_info(10.5, pos_x=0.0, angle=90.0, true_y=0.0),
+            make_info(11.0, pos_x=0.0, angle=90.0, true_y=405.0),
+        ]
+        columns = compute_columns(16.0, affected_columns={0})
+        segs = build_affected_segments(notes)
+        render_affected_areas(ax, columns, segs, _StubLoader())
+
+        centers = sorted(self._icon_centers(ax))
+        assert len(centers) == 3
+        assert centers[1][0] - centers[0][0] == pytest.approx(405.0 * self.SCALE)
+        assert centers[2][0] - centers[1][0] == pytest.approx(405.0 * self.SCALE)
+
+    def test_hold_piece_at_landing_column(self, ax):
+        # Hold 整件（Head/Body/End）落在其真实落点对应的列；同拍其他线的
+        # note 落在各自列，纵向仍按 beat 对齐
+        hold = make_info(
+            10.0, pos_x=0.0, angle=90.0, note_type=2, end_beat=12.0, true_y=-405.0,
+        )
+        tap = make_info(10.0, pos_x=0.0, angle=90.0, true_y=0.0)
+        columns = compute_columns(16.0, affected_columns={0})
+        segs = build_affected_segments([hold, tap])
+        render_affected_areas(ax, columns, segs, _StubLoader())
+
+        images = ax.get_images()
+        # Hold 段 3 张贴图 + Tap 1 张
+        assert len(images) == 4
+        hold_xs = [(img.get_extent()[0] + img.get_extent()[1]) / 2 for img in images[:3]]
+        assert all(x == pytest.approx(hold_xs[0]) for x in hold_xs)
+        tap_x = (images[3].get_extent()[0] + images[3].get_extent()[1]) / 2
+        assert tap_x - hold_xs[0] == pytest.approx(405.0 * self.SCALE)
+        # Head 中心仍在 beat 10（无纵向偏移）
+        head = images[0]
+        assert (head.get_extent()[2] + head.get_extent()[3]) / 2 == pytest.approx(
+            10.0 * BEAT_HEIGHT_PX
+        )

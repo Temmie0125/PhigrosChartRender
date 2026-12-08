@@ -358,14 +358,16 @@ class TestE2EVerticalLineChart:
         assert out.is_file()
         img = Image.open(out).convert("RGBA")
         w, h = img.size
-        # 2 栏且两栏均受影响：小区域宽度 = 受影响 note 真实占用宽度，
-        # 每栏额外间距 = MARGIN_LEFT + 占用宽度（见 compute_affected_area_widths）
-        # 栏 0 positionX [-400,400] → 800/1350*450+54 = 320.67；栏 1 [-200,250] → 204
+        # 2 栏且两栏均受影响：小区域宽度 = 受影响 note 真实落点（true_y）
+        # 占用宽度，每栏额外间距 = MARGIN_LEFT + 占用宽度（见
+        # compute_affected_area_widths）
+        # 栏 0 true_y 跨度 [-400·sin90, 400·sin90+300·sin80] → 800 → 320.67；
+        # 栏 1 仅 VNear（80°）：450·sin80 = 443.16 → 201.72
         expected_w = (
             2 * 450
             + 150
             + (AFFECTED_AREA_MARGIN_LEFT_PX + 320.67)
-            + (AFFECTED_AREA_MARGIN_LEFT_PX + 204)
+            + (AFFECTED_AREA_MARGIN_LEFT_PX + 201.72)
             + 2 * SIDE_MARKER_PADDING_PX
         )
         assert abs(w - expected_w) <= 3
@@ -408,3 +410,69 @@ class TestE2EVerticalLineChart:
         # -180° 判定线：落点翻转 → 图标在数据 x=75（+450 的位置 x=375 处只有网格线）
         assert px(75, 4.0)[1] > 150
         assert px(375, 4.0)[1] < 150
+
+
+class TestE2EMultiLineYChart:
+    """多线竖直段按真实世界 Y 落点在侧边小区域分列的端到端验证。"""
+
+    def test_multi_y_lines_separated_columns(
+        self, multi_y_chart_path, notes_dir, tmp_path
+    ):
+        import numpy as np
+
+        from rpe_render.constants import (
+            AFFECTED_AREA_EXTRA_GAP_PX,
+            AFFECTED_AREA_MARGIN_LEFT_PX,
+            COLUMN_WIDTH,
+            GAME_X_MAX,
+            GAME_X_MIN,
+            NOTE_ICON_WIDTH,
+        )
+
+        out = tmp_path / "multi_y.png"
+        render(
+            RenderConfig(
+                chart_path=multi_y_chart_path,
+                output_path=out,
+                notes_dir=notes_dir,
+                smart_column_beats=False,
+            )
+        )
+        assert out.is_file()
+        arr = np.array(Image.open(out).convert("RGBA"))
+        h = arr.shape[0]
+
+        # 两线 true_y：-270 + (-200)·sin90 = -470；135 + (-200)·sin90 = -65
+        # 跨度 405 → 区域宽 405/3 + 54 = 189；
+        # 画布宽 = 1 栏 + 栏间距 max(150, 64+189) + 两侧标记边距
+        scale = COLUMN_WIDTH / (GAME_X_MAX - GAME_X_MIN)
+        area_width = 405.0 * scale + NOTE_ICON_WIDTH
+        expected_w = (
+            450
+            + max(AFFECTED_AREA_EXTRA_GAP_PX, AFFECTED_AREA_MARGIN_LEFT_PX + area_width)
+            + 2 * SIDE_MARKER_PADDING_PX
+        )
+        assert abs(arr.shape[1] - expected_w) <= 3
+
+        # 两线分成两列：低线列 x=541、高线列 x=541+135（数据坐标）；纵向
+        # 保持纯 beat 轴（同拍两线同行，无偏移）
+        low_col = 450 + AFFECTED_AREA_MARGIN_LEFT_PX + NOTE_ICON_WIDTH / 2
+        high_col = low_col + 405.0 * scale
+
+        def has_icon(x: float, cy: float) -> bool:
+            # 采样图标中心下方 2~18px 的窗（54px 图标纵跨 ±27px），避开
+            # 横贯画布的拍线（位于 cy 整数拍处）；暗背景通道和约 226，图标约 948
+            col = int(x + SIDE_MARKER_PADDING_PX)
+            row = h - int(INFO_BAR_HEIGHT_PX + cy + 10)
+            patch = arr[max(0, row - 8):row + 8, col - 16:col + 16]
+            return int(patch.sum(axis=2).max()) > 400
+
+        beat6_cy = 6.0 * BEAT_HEIGHT_PX
+        beat8_cy = 8.0 * BEAT_HEIGHT_PX
+        assert has_icon(low_col, beat6_cy)     # 低线 beat 6
+        assert has_icon(high_col, beat6_cy)    # 高线 beat 6（同拍同行、不同列）
+        assert has_icon(low_col, beat8_cy)     # 低线 beat 8
+        assert has_icon(high_col, beat8_cy)    # 高线 beat 8
+        # 两列之间与旧纵向偏移位置均无图标
+        assert not has_icon((low_col + high_col) / 2, beat6_cy)
+        assert not has_icon(high_col, beat6_cy + 405.0 * scale)

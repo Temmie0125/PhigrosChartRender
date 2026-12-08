@@ -5,6 +5,12 @@ note 的落点压缩在判定线附近，几乎看不出水平走向。对这类
 圆角白框提示，并在受影响栏右侧的小区域中渲染水平分布；小区域背景与主栏
 轨道一致（半透明黑覆盖层），高度与受影响区域等高。
 
+竖直段由多条判定线构成时，各线的世界 y 落点不同。侧边小区域是竖直判定线
+翻转至水平方向后的视图：区域内水平坐标按 note 的真实世界 Y 落点
+（true_y = 判定线 y + positionX·sinθ，renderer Phase 3a 计算并存入
+NoteRenderInfo.true_y）映射，纵向仍为纯 beat 轴；多线 note 按真实垂直
+落点自然分列，不会挤在同一位置。
+
 本模块不依赖其他渲染模块；image_loader 以鸭子类型传入（与 hold_renderer 相同）。
 背景 zorder 常量复用 background.TRACK_BG_ZORDER，保证与主栏轨道同层。
 """
@@ -326,35 +332,26 @@ def compute_affected_area_widths(
     column_beats: float = COLUMN_BEATS,
     max_columns: int | None = None,
 ) -> dict[int, float]:
-    """每个受影响栏的小区域宽度：栏内受影响 note 的真实横向占用宽度。
+    """每个受影响栏的小区域宽度：栏内受影响 note 真实落点的横向占用宽度。
 
-    宽度 = 最左 note 左端到最右 note 右端 = positionX 跨度按主栏同比例
-    （GAME_X 全宽 1350 单位 → COLUMN_WIDTH px）换算 + 单个图标宽度。
-    跨栏 Hold 按其覆盖的每栏计入（各段 X 均由 positionX 决定）。
-
-    Args:
-        segments: 受影响段列表
-        column_beats: 每栏拍数
-        max_columns: 实际分栏数；提供时栏索引钳制进范围内（语义同
-            affected_column_indices）
-
-    Returns:
-        {栏索引: 区域宽度(px)}，仅含有关注 note 的受影响栏。
+    宽度 = 最左 note 左端到最右 note 右端 = 真实世界 Y 落点（true_y）跨度
+    按主栏同比例（GAME_X 全宽 1350 单位 → COLUMN_WIDTH px）换算 + 单个图标
+    宽度。跨栏 Hold 按其覆盖的每栏计入（落点由其起始拍的真实 y 决定）。
     """
     scale = COLUMN_WIDTH / (GAME_X_MAX - GAME_X_MIN)
     widths: dict[int, float] = {}
     for col_index in sorted(
         affected_column_indices(segments, column_beats, max_columns)
     ):
-        px = [
-            n.note.position_x
+        ys = [
+            n.true_y
             for seg in segments
             for n in seg.notes
             if _note_covers_column(n, col_index, column_beats)
         ]
-        if not px:
+        if not ys:
             continue
-        widths[col_index] = (max(px) - min(px)) * scale + NOTE_ICON_WIDTH
+        widths[col_index] = (max(ys) - min(ys)) * scale + NOTE_ICON_WIDTH
     return widths
 
 
@@ -363,14 +360,14 @@ def _make_area_x(
     p_min: float,
     scale: float,
 ) -> Callable[[float], float]:
-    """区域内水平坐标映射：按真实间距（与主栏同比例）放置图标中心。
+    """区域内水平坐标映射：按真实落点间距（与主栏同比例）放置图标中心。
 
-    最左 note 的左端对齐区域左缘；note 之间的像素距离 = positionX 差 × scale，
-    与主栏中相同 note 的横向距离完全一致（不再固定宽度压缩）。
+    最左 note 的左端对齐区域左缘；note 之间的像素距离 = true_y 差 × scale，
+    与真实垂直落点距离完全一致（不再固定宽度压缩）。
     """
 
-    def area_x(position_x: float) -> float:
-        return area_left + (position_x - p_min) * scale + NOTE_ICON_WIDTH / 2.0
+    def area_x(landing_y: float) -> float:
+        return area_left + (landing_y - p_min) * scale + NOTE_ICON_WIDTH / 2.0
 
     return area_x
 
@@ -413,10 +410,10 @@ def _draw_icon(
     zorder: float,
     column_beats: float = COLUMN_BEATS,
 ) -> None:
-    """区域内绘制一个普通 Note 图标（X 由真实间距映射）。"""
+    """区域内绘制一个普通 Note 图标（X 由真实世界 Y 落点映射）。"""
     img = image_loader.get_note_image(note_info.note.type, note_info.is_multitap)
     h, w = img.shape[0], img.shape[1]
-    cx = area_x(note_info.note.position_x)
+    cx = area_x(note_info.true_y)
     cy = (note_info.beat - col_index * column_beats) * BEAT_HEIGHT_PX
     ax.imshow(
         img,
@@ -437,12 +434,13 @@ def _draw_hold_piece(
     column_beats: float = COLUMN_BEATS,
     max_columns: int | None = None,
 ) -> None:
-    """区域内绘制 Hold 在该栏的一段（Head/End/Body，X 全部由 positionX 映射）。"""
+    """区域内绘制 Hold 在该栏的一段（Head/End/Body，X 全部由真实世界
+    Y 落点映射）。"""
     _, _, y_head, y_end, has_head, has_end = _hold_segment_geometry(
         note_info, col_index, column_beats, max_columns
     )
     hl = note_info.is_multitap
-    cx = area_x(note_info.note.position_x)
+    cx = area_x(note_info.true_y)
     half_w = NOTE_ICON_WIDTH / 2.0
 
     if has_head:
@@ -523,12 +521,16 @@ def render_affected_areas(
     """为每个受影响栏绘制水平分布小区域（背景 + 区域内 Note 内容）。
 
     区域位于栏右缘外侧（pixel_right + AFFECTED_AREA_MARGIN_LEFT_PX 起），
-    宽度 = 栏内受影响 note 的真实横向占用宽度（最左 note 左端到最右 note
-    右端，见 compute_affected_area_widths）；纵向仅覆盖该栏受影响段的范围
-    （与受影响区域等高），不再填满整栏；背景与主栏轨道一致（半透明黑覆盖
-    层，无白色填充）。note 按真实间距放置（与主栏同比例，不压缩），内容
-    zorder 按 beat 排序 10+ 递增；同刻时 Hold 排前（zorder 更低），
+    宽度 = 栏内受影响 note 真实落点的横向占用宽度（最左 note 左端到最右
+    note 右端，见 compute_affected_area_widths）；纵向仅覆盖该栏受影响段的
+    范围（与受影响区域等高），不再填满整栏；背景与主栏轨道一致（半透明黑
+    覆盖层，无白色填充）。note 按真实落点间距放置（与主栏同比例，不压缩），
+    内容 zorder 按 beat 排序 10+ 递增；同刻时 Hold 排前（zorder 更低），
     非 Hold Note 绘制在上层，避免 Hold 头遮挡与之重合的音符。
+
+    水平映射为翻转视图：图标中心 X = note 的真实世界 Y 落点（true_y）相对
+    本栏最小落点的差 × 主栏同比例。多条竖直线世界 y 不同，note 按真实垂直
+    落点自然分列；纵向保持纯 beat 轴，不做任何按判定线的偏移。
     """
     column_beats = columns[0].column_beats
     affected_cols = sorted(
@@ -546,7 +548,7 @@ def render_affected_areas(
         if width <= 0.0:
             continue
 
-        # 区域内真实间距映射：锚点为栏内受影响 note 的最小 positionX
+        # 区域内真实落点映射：锚点为栏内受影响 note 的最小真实世界 Y 落点
         col_notes = [
             n
             for seg in segments
@@ -554,7 +556,7 @@ def render_affected_areas(
             if n.render_enabled
             and _note_covers_column(n, col_index, columns[0].column_beats)
         ]
-        p_min = min(n.note.position_x for n in col_notes)
+        p_min = min(n.true_y for n in col_notes)
         area_x = _make_area_x(area_left, p_min, scale)
 
         # 背景与主栏轨道同款：半透明黑覆盖在预览区底色之上，仅描边区分区域；
